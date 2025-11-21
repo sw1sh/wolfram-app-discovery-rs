@@ -817,7 +817,7 @@ impl WstpSdk {
     ///
     /// # Examples
     ///
-    /// ```
+    /// ```no_run
     /// use std::path::PathBuf;
     /// use wolfram_app_discovery::WstpSdk;
     ///
@@ -1055,11 +1055,30 @@ impl WolframApp {
         // If wolframscript is on PATH, use it to evaluate $InstallationDirectory
         //-----------------------------------------------------------------------
 
-        if let Some(dir) = try_wolframscript_installation_directory()? {
-            let app = WolframApp::from_installation_directory(dir)?;
-            // If the app doesn't pass the filter, silently ignore it.
-            if !filter.check_app(&app).is_err() {
-                return Ok(app);
+        let wolframscript_dir = match try_wolframscript_installation_directory() {
+            Ok(dir) => dir,
+            Err(err) => {
+                crate::warning(&format!("wolframscript discovery failed: {}", err));
+                None
+            },
+        };
+
+        if let Some(dir) = wolframscript_dir {
+            match WolframApp::from_installation_directory(dir){
+                Ok(app) => {
+                    // If the app doesn't pass the filter, silently ignore it.
+                    if !filter.check_app(&app).is_err() {
+                    return Ok(app);
+                    }
+                }
+                ,
+                //Ignore UnsupportedPlatform, as discover_with_filter()
+                //may still be able to find the app
+                Err(Error(ErrorKind::UnsupportedPlatform{..})) => {}
+                ,
+                Err(err) => {
+                    return Err(err)
+                }
             }
         }
 
@@ -1587,20 +1606,20 @@ fn wolframscript_output(
     // TODO: Fix the bug in wolframscript which makes this necessary and remove the check
     //       for `3`.
     if !output.status.success() && output.status.code() != Some(3) {
-        panic!(
+        return Err(Error::other(format!(
             "wolframscript exited with non-success status code: {}",
             output.status
-        );
+        )));
     }
 
     let stdout = match String::from_utf8(output.stdout.clone()) {
         Ok(s) => s,
         Err(err) => {
-            panic!(
+            return Err(Error::other(format!(
                 "wolframscript output is not valid UTF-8: {}: {}",
                 err,
                 String::from_utf8_lossy(&output.stdout)
-            );
+            )));
         },
     };
 

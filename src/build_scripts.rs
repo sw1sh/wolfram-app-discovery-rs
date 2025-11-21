@@ -172,6 +172,15 @@ pub fn wstp_compiler_additions_directory(
         return Ok(Discovery::App(path));
     }
 
+    if let Ok(app) = WolframApp::try_default() {
+        let path = app.target_wstp_sdk()?.wstp_compiler_additions_directory();
+
+        #[rustfmt::skip]
+        info!("discovered in app ({:?}): {}", app.installation_directory().display(), path.display());
+
+        return Ok(Discovery::App(path));
+    }
+
     let err = Error::undiscoverable(
         "WSTP CompilerAdditions directory".to_owned(),
         Some(WSTP_COMPILER_ADDITIONS_DIRECTORY),
@@ -199,12 +208,23 @@ pub fn wstp_c_header_path(app: Option<&WolframApp>) -> Result<Discovery, Error> 
     match wstp_compiler_additions_directory(app)? {
         // If this location came from `app`, unwrap the app and return
         // app.wstp_c_header_path() directly.
-        Discovery::App(_) => {
-            let app = app.unwrap();
-            let path = app.target_wstp_sdk()?.wstp_c_header_path();
-            #[rustfmt::skip]
-            info!("discovered in app ({:?}): {}", app.installation_directory().display(), path.display());
-            return Ok(Discovery::App(path));
+        Discovery::App(compiler_additions_path) => {
+            if let Some(app) = app {
+                let path = app.target_wstp_sdk()?.wstp_c_header_path();
+                #[rustfmt::skip]
+                info!("discovered in app ({:?}): {}", app.installation_directory().display(), path.display());
+                return Ok(Discovery::App(path));
+            }
+
+            let wstp_h = compiler_additions_path.join("wstp.h");
+            if !wstp_h.is_file() {
+                return Err(Error::unexpected_layout(
+                    "wstp.h C header file",
+                    compiler_additions_path,
+                    wstp_h,
+                ));
+            }
+            return Ok(Discovery::App(wstp_h));
         },
         Discovery::Env { variable, path } => {
             let wstp_h = path.join("wstp.h");
@@ -248,12 +268,23 @@ pub fn wstp_static_library_path(app: Option<&WolframApp>) -> Result<Discovery, E
     match wstp_compiler_additions_directory(app)? {
         // If this location came from `app`, unwrap the app and return
         // app.wstp_c_header_path() directly.
-        Discovery::App(_) => {
-            let app = app.unwrap();
-            let path = app.target_wstp_sdk()?.wstp_static_library_path();
-            #[rustfmt::skip]
-            info!("discovered in app ({:?}): {}", app.installation_directory().display(), path.display());
-            return Ok(Discovery::App(path));
+        Discovery::App(compiler_additions_path) => {
+            if let Some(app) = app {
+                let path = app.target_wstp_sdk()?.wstp_static_library_path();
+                #[rustfmt::skip]
+                info!("discovered in app ({:?}): {}", app.installation_directory().display(), path.display());
+                return Ok(Discovery::App(path));
+            }
+
+            let static_lib_path = compiler_additions_path.join(static_archive_name);
+            if !static_lib_path.is_file() {
+                return Err(Error::unexpected_layout(
+                    "WSTP static library file",
+                    compiler_additions_path,
+                    static_lib_path,
+                ));
+            }
+            return Ok(Discovery::App(static_lib_path));
         },
         Discovery::Env { variable, path } => {
             let static_lib_path = path.join(static_archive_name);
@@ -332,13 +363,21 @@ fn test_wstp_c_header_path() {
 
     std::env::remove_var("WSTP_COMPILER_ADDITIONS_DIRECTORY");
 
-    assert_eq!(
-        wstp_c_header_path(None),
-        Err(Error(ErrorKind::Undiscoverable {
-            resource: "WSTP CompilerAdditions directory".into(),
-            environment_variable: Some("WSTP_COMPILER_ADDITIONS_DIRECTORY".into())
-        }))
-    );
+    match wstp_c_header_path(None) {
+        Ok(Discovery::App(_)) => {
+            // This is expected if a default app is found.
+            if WolframApp::try_default().is_err() {
+                panic!("wstp_c_header_path(None) succeeded but WolframApp::try_default() failed");
+            }
+        },
+        Err(Error(ErrorKind::Undiscoverable { .. })) => {
+             // This is expected if NO default app is found.
+             if WolframApp::try_default().is_ok() {
+                 panic!("wstp_c_header_path(None) failed but WolframApp::try_default() succeeded");
+             }
+        },
+        result => panic!("Unexpected result: {:?}", result),
+    }
 
     //========================
 
